@@ -275,6 +275,104 @@ class BTCPayClientTest {
                 .withRequestBody(matchingJsonPath("$.BOLT11", equalTo("lnbc250n1pjtest..."))));
     }
 
+    private static final String PAY_PATH = "/api/v1/stores/" + STORE_ID + "/lightning/BTC/invoices/pay";
+    private static final String PAY_RESPONSE = """
+            {"paymentHash":"abc123def","status":"complete","totalAmount":"25","feeAmount":"1","BOLT11":"lnbc250n1pjtest..."}
+            """;
+
+    @Test
+    void payLightningInvoice_withMaxFee_sendsMaxFeeFlatAsString() {
+        wireMock.stubFor(post(urlPathEqualTo(PAY_PATH))
+                .withRequestBody(equalToJson("""
+                        {"BOLT11":"lnbc250n1pjtest...","maxFeeFlat":"21"}
+                        """))
+                .willReturn(okJson(PAY_RESPONSE)));
+
+        LightningPaymentResult result = client.payLightningInvoice(STORE_ID, "lnbc250n1pjtest...", 21L);
+
+        assertThat(result.getStatus()).isEqualTo("complete");
+        wireMock.verify(1, postRequestedFor(urlPathEqualTo(PAY_PATH))
+                .withRequestBody(equalToJson("""
+                        {"BOLT11":"lnbc250n1pjtest...","maxFeeFlat":"21"}
+                        """)));
+    }
+
+    @Test
+    void payLightningInvoice_withZeroMaxFee_isSentAsZeroString() {
+        wireMock.stubFor(post(urlPathEqualTo(PAY_PATH))
+                .withRequestBody(equalToJson("""
+                        {"BOLT11":"lnbc250n1pjtest...","maxFeeFlat":"0"}
+                        """))
+                .willReturn(okJson(PAY_RESPONSE)));
+
+        assertThat(client.payLightningInvoice(STORE_ID, "lnbc250n1pjtest...", 0L).getStatus())
+                .isEqualTo("complete");
+    }
+
+    @Test
+    void payLightningInvoice_withNegativeMaxFee_throwsAndSendsNothing() {
+        assertThatThrownBy(() -> client.payLightningInvoice(STORE_ID, "lnbc250n1pjtest...", -1L))
+                .isInstanceOf(IllegalArgumentException.class);
+
+        wireMock.verify(0, postRequestedFor(urlPathEqualTo(PAY_PATH)));
+    }
+
+    @Test
+    void payLightningInvoice_withMaxFee_propagatesApiError() {
+        wireMock.stubFor(post(urlPathEqualTo(PAY_PATH))
+                .willReturn(aResponse().withStatus(422).withBody("Unprocessable Entity")));
+
+        assertThatThrownBy(() -> client.payLightningInvoice(STORE_ID, "lnbc250n1pjtest...", 5L))
+                .isInstanceOf(BTCPayException.class)
+                .satisfies(ex -> assertThat(((BTCPayException) ex).getStatusCode()).isEqualTo(422));
+    }
+
+    @Test
+    void payLightningInvoice_defaultStoreWithMaxFee_usesConfiguredStoreAndSendsCap() {
+        BTCPayClient clientWithStore = new BTCPayClient(
+                "http://localhost:" + wireMock.getPort(), API_KEY, STORE_ID, 3, 5);
+        wireMock.stubFor(post(urlPathEqualTo(PAY_PATH))
+                .withRequestBody(equalToJson("""
+                        {"BOLT11":"lnbc250n1pjtest...","maxFeeFlat":"7"}
+                        """))
+                .willReturn(okJson(PAY_RESPONSE)));
+
+        LightningPaymentResult result = clientWithStore.payLightningInvoice("lnbc250n1pjtest...", 7L);
+
+        assertThat(result.getStatus()).isEqualTo("complete");
+    }
+
+    @Test
+    void payLightningInvoice_defaultStoreWithMaxFee_throwsIllegalState_whenNoStoreIdConfigured() {
+        assertThatThrownBy(() -> client.payLightningInvoice("lnbc250n1pjtest...", 7L))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("storeId");
+    }
+
+    @Test
+    void payLightningInvoice_defaultStoreWithNegativeMaxFee_throws() {
+        BTCPayClient clientWithStore = new BTCPayClient(
+                "http://localhost:" + wireMock.getPort(), API_KEY, STORE_ID, 3, 5);
+
+        assertThatThrownBy(() -> clientWithStore.payLightningInvoice("lnbc250n1pjtest...", -1L))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void payLightningInvoice_withoutMaxFee_bodyHasOnlyBolt11() {
+        wireMock.stubFor(post(urlPathEqualTo(PAY_PATH)).willReturn(okJson(PAY_RESPONSE)));
+        BTCPayClient clientWithStore = new BTCPayClient(
+                "http://localhost:" + wireMock.getPort(), API_KEY, STORE_ID, 3, 5);
+
+        client.payLightningInvoice(STORE_ID, "lnbc250n1pjtest...");
+        clientWithStore.payLightningInvoice("lnbc250n1pjtest...");
+
+        wireMock.verify(2, postRequestedFor(urlPathEqualTo(PAY_PATH))
+                .withRequestBody(equalToJson("""
+                        {"BOLT11":"lnbc250n1pjtest..."}
+                        """)));
+    }
+
     @Test
     void noArgOverloads_useConfiguredStoreId() {
         BTCPayClient clientWithStore = new BTCPayClient(

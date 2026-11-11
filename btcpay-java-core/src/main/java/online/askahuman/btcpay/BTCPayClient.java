@@ -14,6 +14,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -393,6 +394,43 @@ public class BTCPayClient {
      * @throws BTCPayException if the payment fails or API returns an error
      */
     public LightningPaymentResult payLightningInvoice(String storeId, String bolt11) {
+        return payInvoice(storeId, bolt11, null);
+    }
+
+    /**
+     * Pays a Lightning invoice with a fee cap, sent as Greenfield
+     * {@code PayLightningInvoiceRequest.maxFeeFlat} (satoshi).
+     *
+     * @param storeId    the BTCPay store ID
+     * @param bolt11     the BOLT11 invoice to pay
+     * @param maxFeeSats maximum routing fee in satoshi; must not be negative
+     * @return the payment result
+     * @throws IllegalArgumentException if {@code maxFeeSats} is negative
+     * @throws BTCPayException          if the payment fails or API returns an error
+     */
+    public LightningPaymentResult payLightningInvoice(String storeId, String bolt11, long maxFeeSats) {
+        if (maxFeeSats < 0) {
+            throw new IllegalArgumentException("maxFeeSats must not be negative");
+        }
+        return payInvoice(storeId, bolt11, maxFeeSats);
+    }
+
+    /**
+     * Pays a Lightning invoice with a fee cap using the configured store ID.
+     *
+     * @param bolt11     the BOLT11 invoice to pay
+     * @param maxFeeSats maximum routing fee in satoshi; must not be negative
+     * @return the payment result
+     * @throws IllegalStateException    if no store ID was configured at construction time
+     * @throws IllegalArgumentException if {@code maxFeeSats} is negative
+     * @throws BTCPayException          if the payment fails or the API returns an error
+     * @see #payLightningInvoice(String, String, long)
+     */
+    public LightningPaymentResult payLightningInvoice(String bolt11, long maxFeeSats) {
+        return payLightningInvoice(requireStoreId(), bolt11, maxFeeSats);
+    }
+
+    private LightningPaymentResult payInvoice(String storeId, String bolt11, Long maxFeeSats) {
         Objects.requireNonNull(storeId, "storeId must not be null");
         Objects.requireNonNull(bolt11, "bolt11 must not be null");
         validatePathSegment(storeId, "storeId");
@@ -401,7 +439,12 @@ public class BTCPayClient {
         log.log(System.Logger.Level.DEBUG, "POST {0} Authorization: Token [REDACTED]", uri);
 
         try {
-            byte[] body = objectMapper.writeValueAsBytes(Map.of("BOLT11", bolt11));
+            Map<String, String> payload = new LinkedHashMap<>();
+            payload.put("BOLT11", bolt11);
+            if (maxFeeSats != null) {
+                payload.put("maxFeeFlat", Long.toString(maxFeeSats));
+            }
+            byte[] body = objectMapper.writeValueAsBytes(payload);
             HttpRequest httpRequest = authorizedRequest(uri)
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body))
                     .build();
